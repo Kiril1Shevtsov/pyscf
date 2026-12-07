@@ -39,15 +39,9 @@ def init_guess_by_chkfile(cell, chkfile_name, project=None, kpt=None):
     Returns:
         Density matrix, (nao,nao) ndarray
     '''
-    mo, mo_occ, kpt = pbchf._load_chkfile_orbitals(cell, chkfile_name, project, kpt)
-
-    if getattr(mo, 'ndim', None) == 2:
-        # Preserve fractional weights without a negative beta occupation.
-        mo_occa = np.minimum(mo_occ, 1.)
-        mo_occb = mo_occ - mo_occa
-        dm = mol_uhf.make_rdm1([mo,mo], [mo_occa,mo_occb])
-    else:  # UHF
-        dm = mol_uhf.make_rdm1(mo, mo_occ)
+    mo, mo_occ, kpt = pbchf._load_chkfile_orbitals(
+        cell, chkfile_name, project, kpt, unrestricted=True)
+    dm = mol_uhf.make_rdm1(mo, mo_occ)
 
     # Real DM for gamma point
     if kpt is None or np.allclose(kpt, 0):

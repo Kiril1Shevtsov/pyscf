@@ -28,6 +28,7 @@ import numpy as np
 import scipy.linalg
 from pyscf.scf import hf as mol_hf
 from pyscf.scf import uhf as mol_uhf
+from pyscf.pbc.scf import hf as pbchf
 from pyscf.pbc.scf import khf
 from pyscf.pbc.scf import uhf as pbcuhf
 from pyscf import lib
@@ -362,10 +363,9 @@ def init_guess_by_chkfile(cell, chkfile_name, project=None, kpts=None):
         return np.asarray(dm)
 
     if getattr(mo[0], 'ndim', None) == 2:  # KRHF
-        # Preserve fractional weights without a negative beta occupation.
-        mo_occa = [np.minimum(occ, 1.) for occ in mo_occ]
-        mo_occb = [occ-mo_occa[k] for k,occ in enumerate(mo_occ)]
-        dm = makedm((mo, mo), (mo_occa, mo_occb))
+        spin = pbchf._restricted_chkfile_spin(chk_cell.spin, mo_occ)
+        occs = tuple(zip(*(pbchf._split_chkfile_occ(occ, spin) for occ in mo_occ)))
+        dm = makedm((mo, mo), occs)
     else:  # KUHF
         dm = makedm(mo, mo_occ)
 

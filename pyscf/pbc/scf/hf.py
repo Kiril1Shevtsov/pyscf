@@ -173,7 +173,26 @@ def get_bands(mf, kpts_band, cell=None, dm=None, kpt=None):
     return mo_energy, mo_coeff
 
 
-def _load_chkfile_orbitals(cell, chkfile_name, project, kpt):
+def _restricted_chkfile_spin(spin, occs):
+    # Standard ROHF occupations are 0, 1 or 2. Smearing is only supported
+    # for closed-shell restricted methods; inspect the whole source mesh,
+    # not just the k-point being restored. Legacy checkpoints contain no
+    # method tag or per-orbital spin populations; for integral occupations
+    # use the spin stored in the source cell, not the destination cell.
+    if spin and all(np.all((occ == 0) | (occ == 1) | (occ == 2)) for occ in occs):
+        return np.sign(spin)
+    return 0
+
+
+def _split_chkfile_occ(occ, spin):
+    if spin == 0:
+        return occ * .5, occ * .5
+    major = np.minimum(occ, 1.)
+    minor = occ - major
+    return (major, minor) if spin > 0 else (minor, major)
+
+
+def _load_chkfile_orbitals(cell, chkfile_name, project, kpt, unrestricted=False):
     """Read and, if requested, project the orbitals for a single-k-point guess."""
     from pyscf import gto as mol_gto
     from pyscf.pbc.scf import chkfile
@@ -183,6 +202,10 @@ def _load_chkfile_orbitals(cell, chkfile_name, project, kpt):
 
     mo = scf_rec['mo_coeff']
     mo_occ = scf_rec['mo_occ']
+    if unrestricted:
+        kmesh = 'kpts' in scf_rec
+        if getattr(mo[0] if kmesh else mo, 'ndim', None) == 2:
+            spin = _restricted_chkfile_spin(chk_cell.spin, mo_occ if kmesh else [mo_occ])
     if kpt is None:
         kpt = np.zeros(3)
     if 'kpt' in scf_rec:
@@ -211,6 +234,8 @@ def _load_chkfile_orbitals(cell, chkfile_name, project, kpt):
 
     if getattr(mo, 'ndim', None) == 2:
         mo = fproj(mo)
+        if unrestricted:
+            mo, mo_occ = (mo, mo), _split_chkfile_occ(mo_occ, spin)
     else:  # UHF
         mo = [fproj(mo[0]), fproj(mo[1])]
     return mo, mo_occ, kpt

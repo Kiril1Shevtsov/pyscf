@@ -19,7 +19,7 @@ import numpy as np
 from pyscf import lib
 from pyscf.pbc import gto as pgto
 from pyscf.pbc import scf as pscf
-from pyscf.pbc.scf import kuhf
+from pyscf.pbc.scf import chkfile, kuhf, uhf
 from pyscf.pbc.tools.pbc import super_cell
 
 def setUpModule():
@@ -47,6 +47,54 @@ def tearDownModule():
     del cell, kmf, mf
 
 class KnownValues(unittest.TestCase):
+    def test_checkpoint_restricted_spin(self):
+        # Deliberately use fewer orbitals than AOs and a target with different
+        # spin. Spin is a property of the checkpoint, not of the restart.
+        source = cell.copy()
+        coeff = np.eye(cell.nao)[:, :3]
+        for spin, occ, alpha in (
+                (0, [2., 1.5, .5], [1., .75, .25]),
+                (0, [2., 1., 1.], [1., .5, .5]),
+                (2, [2., 1., 1.], [1., 1., 1.]),
+                (-2, [2., 1., 1.], [1., 0., 0.])):
+            with self.subTest(spin=spin, occ=occ), lib.NamedTemporaryFile() as chk:
+                source.spin = spin
+                chkfile.save_cell(source, chk.name)
+                chkfile.dump(chk.name, 'scf', {'mo_coeff': coeff, 'mo_occ': np.array(occ)})
+                dm = uhf.init_guess_by_chkfile(cell, chk.name, project=False)
+                a = np.asarray(alpha)
+                expected = [(coeff * w) @ coeff.T for w in (a, occ - a)]
+                np.testing.assert_allclose(dm, expected)
+                kdm = kuhf.init_guess_by_chkfile(cell, chk.name, project=False,
+                                                 kpts=np.zeros((1, 3)))
+                np.testing.assert_allclose(kdm[:, 0], expected)
+
+    def test_checkpoint_source_mesh_spin(self):
+        source = cell.copy()
+        source.spin = 2
+        ks = cell.make_kpts([2, 1, 1])
+        c = np.eye(cell.nao, dtype=complex)[:, :3]
+        # The selected point alone looks like integer ROHF. Fractional
+        # restricted smearing at the other point identifies a paired state.
+        c[0, 1] = .25j
+        mos = np.array([c, c.conj()])
+        for weights, alphas in (
+                ([[2, 1, 1], [2, 1.5, .5]], [[1, .5, .5], [1, .75, .25]]),
+                ([[2, 2, 0], [2, 1, 1]], [[1, 1, 0], [1, 1, 1]])):
+            occ = np.array(weights)
+            a = np.array(alphas)
+            expected = np.array([[(ck * wk) @ ck.conj().T for ck, wk in zip(mos, w)]
+                                 for w in (a, occ - a)])
+            with self.subTest(weights=weights), lib.NamedTemporaryFile() as chk:
+                chkfile.save_cell(source, chk.name)
+                chkfile.dump(chk.name, 'scf', {'kpts': ks, 'mo_coeff': mos, 'mo_occ': occ})
+                kdm = kuhf.init_guess_by_chkfile(cell, chk.name, project=False, kpts=ks)
+                np.testing.assert_allclose(kdm, expected)
+                for k, kpt in enumerate(ks):
+                    dm = uhf.init_guess_by_chkfile(cell, chk.name, project=False, kpt=kpt)
+                    ref = expected[:, k] if k else expected[:, k].real
+                    np.testing.assert_allclose(dm, ref)
+
     def test_kuhf_kernel(self):
         # If G=0 term is evaluated using _ewald_exxdiv_for_G0, e_tot=-4.59
         #self.assertAlmostEqual(kmf.e_tot, -4.594854184081046, 8)
